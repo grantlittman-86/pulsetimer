@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -50,6 +51,8 @@ import kotlinx.coroutines.launch
 fun PatternListScreen(
     patternsFlow: Flow<List<Pattern>>,
     timerStateFlow: StateFlow<TimerState>,
+    savedPatternId: String? = null,
+    onSavedPatternShown: () -> Unit = {},
     onOpenTimer: () -> Unit,
     onPatternSelected: (Pattern) -> Unit,
     onPatternEdit: (Pattern) -> Unit,
@@ -72,6 +75,16 @@ fun PatternListScreen(
             .thenByDescending { it.isPreset }
             .thenBy { it.name }
     )
+
+    // Wait for the persisted row to reach the collector before revealing it.
+    // Preserve the normal recency/preset/name ordering rather than assuming it is last.
+    LaunchedEffect(savedPatternId, patterns, hasSession) {
+        val index = patterns.indexOfFirst { it.id == savedPatternId }
+        if (savedPatternId != null && index >= 0) {
+            listState.scrollToItem(index + if (hasSession) 4 else 2)
+            onSavedPatternShown()
+        }
+    }
 
     ScalingLazyColumn(
         modifier = Modifier.fillMaxSize(),

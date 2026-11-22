@@ -44,6 +44,7 @@ fun WearApp(
 ) {
     val navController = rememberSwipeDismissableNavController()
     val coroutineScope = rememberCoroutineScope()
+    val savedPatternId = remember { mutableStateOf<String?>(null) }
 
     // Wait for the service before allowing a new timer to be started. Recreated
     // activities must reconnect to its existing session, not start from the list.
@@ -73,6 +74,8 @@ fun WearApp(
         composable(Routes.PATTERN_LIST) {
             PatternListScreen(
                 patternsFlow = repository.allPatterns,
+                savedPatternId = savedPatternId.value,
+                onSavedPatternShown = { savedPatternId.value = null },
                 timerStateFlow = timerBinder.state,
                 onOpenTimer = {
                     navController.navigate(Routes.TIMER) { launchSingleTop = true }
@@ -126,9 +129,8 @@ fun WearApp(
             PatternEditorScreen(
                 existingPattern = null,
                 onSave = { pattern ->
-                    coroutineScope.launch {
-                        repository.save(pattern)
-                    }
+                    repository.save(pattern)
+                    savedPatternId.value = pattern.id
                     navController.popBackStack()
                 },
                 onCancel = {
@@ -159,23 +161,24 @@ fun WearApp(
                 // to the editor; saving will then add a new pattern rather than
                 // overwriting the preset. Mirrors the watchOS routing in ContentView.
                 val isPresetCopy = existingPattern.isPreset
-                val workingPattern = if (isPresetCopy) {
-                    existingPattern.copy(
-                        id = UUID.randomUUID().toString(),
-                        name = "${existingPattern.name} (Custom)",
-                        isPreset = false,
-                        lastUsedAt = null
-                    )
-                } else {
-                    existingPattern
+                val workingPattern = remember(existingPattern) {
+                    if (isPresetCopy) {
+                        existingPattern.copy(
+                            id = UUID.randomUUID().toString(),
+                            name = "${existingPattern.name} (Custom)",
+                            isPreset = false,
+                            lastUsedAt = null
+                        )
+                    } else {
+                        existingPattern
+                    }
                 }
 
                 PatternEditorScreen(
                     existingPattern = workingPattern,
                     onSave = { updatedPattern ->
-                        coroutineScope.launch {
-                            repository.save(updatedPattern)
-                        }
+                        repository.save(updatedPattern)
+                        savedPatternId.value = updatedPattern.id
                         navController.popBackStack()
                     },
                     // No Delete affordance for a preset-derived working copy: it

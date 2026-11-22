@@ -24,7 +24,8 @@ import kotlinx.coroutines.launch
  */
 class TimerEngine(
     private val signalExecutor: SignalExecutor,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val onExecutionGap: (Long) -> Unit = {}
 ) {
 
     companion object {
@@ -114,6 +115,7 @@ class TimerEngine(
                 if (delta > 2_000L) {
                     // Local diagnostic: distinguishes delayed execution from suppressed output.
                     Log.w("PulseTimerEngine", "Timer tick delayed by ${delta}ms; ambient=$isAmbient")
+                    onExecutionGap(delta)
                 }
 
                 val currentState = _state.value

@@ -10,6 +10,8 @@ import android.content.Intent
 import android.os.Binder
 import android.os.IBinder
 import android.os.PowerManager
+import android.os.SystemClock
+import android.util.Log
 import androidx.core.app.NotificationCompat
 import androidx.wear.ongoing.OngoingActivity
 import androidx.wear.ongoing.Status
@@ -68,7 +70,9 @@ class TimerService : Service() {
     override fun onCreate() {
         super.onCreate()
         signalExecutor = SignalExecutor(this)
-        timerEngine = TimerEngine(signalExecutor, serviceScope)
+        timerEngine = TimerEngine(signalExecutor, serviceScope) { gap ->
+            logPowerState("executionGapMs=$gap")
+        }
         createNotificationChannel()
     }
 
@@ -100,6 +104,7 @@ class TimerService : Service() {
         val notificationBuilder = buildNotificationBuilder("Running: ${pattern.name}")
         startForeground(NOTIFICATION_ID, notificationBuilder.build())
         acquireWakeLock()
+        logPowerState("start")
 
         // Register as an Ongoing Activity so Wear OS keeps the app alive
         // and shows it on the watch face as an active timer
@@ -169,6 +174,16 @@ class TimerService : Service() {
             if (it.isHeld) it.release()
         }
         wakeLock = null
+    }
+
+    // Local logcat only. No pattern names, identifiers, or network transmission.
+    private fun logPowerState(event: String) {
+        val power = getSystemService(Context.POWER_SERVICE) as PowerManager
+        Log.i("PulseTimerPower", "$event elapsedRealtimeMs=${SystemClock.elapsedRealtime()} " +
+            "uptimeMs=${SystemClock.uptimeMillis()} wakeLockHeld=${wakeLock?.isHeld == true} " +
+            "interactive=${power.isInteractive} idle=${power.isDeviceIdleMode} " +
+            "powerSave=${power.isPowerSaveMode} " +
+            "batteryExempt=${power.isIgnoringBatteryOptimizations(packageName)}")
     }
 
     // -- Notification --

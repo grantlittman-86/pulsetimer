@@ -16,6 +16,9 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,12 +57,16 @@ import com.grantlittman.wearapp.presentation.components.SignalPicker
 @Composable
 fun PatternEditorScreen(
     existingPattern: Pattern?,
-    onSave: (Pattern) -> Unit,
+    onSave: suspend (Pattern) -> Unit,
     onDelete: ((Pattern) -> Unit)? = null,
     onCancel: () -> Unit,
     onTrySignal: (HapticType) -> Unit
 ) {
     val listState = rememberScalingLazyListState()
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    var saveError by remember { mutableStateOf<String?>(null) }
+    val newPatternId = remember { java.util.UUID.randomUUID().toString() }
 
     // -- Editable state, initialized from existing pattern or defaults --
     var name by remember {
@@ -372,14 +379,36 @@ fun PatternEditorScreen(
                         countdownHaptic = countdownHaptic,
                         audioEnabled = audioEnabled
                     )
-                    onSave(pattern)
+                    if (!saving) {
+                        saving = true
+                        saveError = null
+                        scope.launch {
+                            try {
+                                onSave(if (existingPattern == null) pattern.copy(id = newPatternId) else pattern)
+                            } catch (cancelled: CancellationException) {
+                                throw cancelled
+                            } catch (_: Exception) {
+                                saveError = "Could not save. Please try again."
+                            } finally {
+                                saving = false
+                            }
+                        }
+                    }
                 },
-                label = { Text("Save") },
+                enabled = !saving,
+                label = { Text(if (saving) "Saving..." else "Save") },
                 modifier = Modifier.fillMaxWidth()
             )
         }
+        if (saveError != null) {
+            item {
+                Text(saveError.orEmpty(), color = MaterialTheme.colorScheme.error,
+                    textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth())
+            }
+        }
         item {
             Button(
+                enabled = !saving,
                 onClick = onCancel,
                 label = { Text("Cancel") },
                 colors = ButtonDefaults.buttonColors(
@@ -390,7 +419,7 @@ fun PatternEditorScreen(
         }
 
         // Delete button with confirmation (only for non-preset existing patterns)
-        if (existingPattern != null && !existingPattern.isPreset && onDelete != null) {
+        if (!saving && existingPattern != null && !existingPattern.isPreset && onDelete != null) {
             item {
                 var confirmingDelete by remember { mutableStateOf(false) }
 
