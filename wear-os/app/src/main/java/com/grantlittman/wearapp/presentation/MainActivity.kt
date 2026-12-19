@@ -1,11 +1,15 @@
 package com.grantlittman.wearapp.presentation
 
 import android.content.ComponentName
+import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Bundle
 import android.os.IBinder
+import android.os.PowerManager
+import android.net.Uri
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -31,6 +35,8 @@ class MainActivity : ComponentActivity() {
     private var timerBinder by mutableStateOf<TimerService.TimerBinder?>(null)
     private var serviceBound = false
     private var foregroundVisit by mutableStateOf(0)
+    private var batteryExempt by mutableStateOf(false)
+    private var powerSettingsUnavailable by mutableStateOf(false)
     var isAmbient by mutableStateOf(false)
         private set
 
@@ -99,6 +105,9 @@ class MainActivity : ComponentActivity() {
                     timerBinder = timerBinder,
                     isAmbient = isAmbient,
                     foregroundVisit = foregroundVisit,
+                    batteryExempt = batteryExempt,
+                    powerSettingsUnavailable = powerSettingsUnavailable,
+                    onOpenPowerSettings = ::openPowerSettings,
                     onStartTimer = ::startTimer,
                     onPauseTimer = ::pauseTimer,
                     onResumeTimer = ::resumeTimer,
@@ -118,6 +127,45 @@ class MainActivity : ComponentActivity() {
             val intent = TimerService.startIntent(this)
             bindService(intent, serviceConnection, Context.BIND_AUTO_CREATE)
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // Re-read the actual system setting; returning from Settings is not consent.
+        batteryExempt = getSystemService(PowerManager::class.java)
+            .isIgnoringBatteryOptimizations(packageName)
+        powerSettingsUnavailable = powerSettingsIntents().none(::isUsablePowerSettings)
+    }
+
+    private fun powerSettingsIntents() = listOf(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                Uri.parse("package:$packageName")),
+            Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+        )
+
+    private fun isUsablePowerSettings(intent: Intent): Boolean {
+        val activity = packageManager.resolveActivity(intent,
+            android.content.pm.PackageManager.MATCH_DEFAULT_ONLY)?.activityInfo ?: return false
+        // Wear OS can resolve unsupported phone settings to a no-op placeholder.
+        // ActivityNotFoundException alone does not detect this on Pixel Watch.
+        return activity.enabled && activity.exported &&
+            !activity.name.endsWith(".FakeSettingsActivity")
+    }
+
+    private fun openPowerSettings() {
+        // Only called after an explicit user tap. Never treat launch as consent.
+        for (intent in powerSettingsIntents().filter(::isUsablePowerSettings)) {
+            try {
+                startActivity(intent)
+                powerSettingsUnavailable = false
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Some watch firmware does not expose these settings activities.
+            } catch (_: SecurityException) {
+                // Keep the timer usable when firmware blocks the settings route.
+            }
+        }
+        powerSettingsUnavailable = true
     }
 
     override fun onStop() {

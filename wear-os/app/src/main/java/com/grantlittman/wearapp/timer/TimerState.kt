@@ -37,7 +37,10 @@ data class TimerState(
     val lastSignalFiredAt: Long = 0L,
 
     /** True if the last signal was a milestone (vs. a regular interval or countdown). */
-    val lastSignalWasMilestone: Boolean = false
+    val lastSignalWasMilestone: Boolean = false,
+
+    /** Actual execution interruption, shown only in the interactive timer UI. */
+    val showTimingWarning: Boolean = false
 ) {
     /** Time remaining in milliseconds, or null if indefinite. */
     val remainingMillis: Long?

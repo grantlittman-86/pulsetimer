@@ -57,7 +57,8 @@ fun PatternListScreen(
     onPatternSelected: (Pattern) -> Unit,
     onPatternEdit: (Pattern) -> Unit,
     onPatternDelete: (Pattern) -> Unit,
-    onCreateNew: () -> Unit
+    onCreateNew: () -> Unit,
+    onScreenOffCues: () -> Unit
 ) {
     val rawPatterns by patternsFlow.collectAsState(initial = emptyList())
     val listState = rememberScalingLazyListState()
@@ -168,6 +169,17 @@ fun PatternListScreen(
         }
 
         // Bottom spacing
+        item {
+            Text("Help", style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.padding(top = 12.dp))
+        }
+        item {
+            Button(
+                onClick = onScreenOffCues,
+                label = { Text("Screen-off troubleshooting") },
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
         item {
             Spacer(modifier = Modifier.height(24.dp))
         }

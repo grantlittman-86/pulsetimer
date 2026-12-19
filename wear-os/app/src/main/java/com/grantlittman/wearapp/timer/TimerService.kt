@@ -21,15 +21,19 @@ import com.grantlittman.wearapp.presentation.MainActivity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Foreground service that runs the timer and delivers haptic signals
  * even when the screen is off.
  *
- * Uses the Wear OS Ongoing Activity API to keep the timer alive
- * when the watch screen times out or goes to ambient mode.
+ * Ongoing Activity provides a return-to-timer affordance. Screen-off execution
+ * uses a partial wake lock; Doze also requires user-granted battery exemption.
  */
 class TimerService : Service() {
 
@@ -53,6 +57,7 @@ class TimerService : Service() {
     private lateinit var signalExecutor: SignalExecutor
     private lateinit var timerEngine: TimerEngine
     private var wakeLock: PowerManager.WakeLock? = null
+    private var wakeLockRenewal: Job? = null
 
     /** Binder for the UI to access the service and timer state. */
     inner class TimerBinder : Binder() {
@@ -70,9 +75,13 @@ class TimerService : Service() {
     override fun onCreate() {
         super.onCreate()
         signalExecutor = SignalExecutor(this)
-        timerEngine = TimerEngine(signalExecutor, serviceScope) { gap ->
-            logPowerState("executionGapMs=$gap")
-        }
+        timerEngine = TimerEngine(signalExecutor, serviceScope,
+            onExecutionGap = { gap -> logPowerState("executionGapMs=$gap") },
+            onCompleted = {
+                releaseWakeLock()
+                updateNotification("Completed")
+                logPowerState("completed")
+            })
         createNotificationChannel()
     }
 
@@ -86,7 +95,8 @@ class TimerService : Service() {
         // that happens in startTimer() when actually needed.
         startForeground(NOTIFICATION_ID, buildNotificationBuilder("PulseTimer ready").build())
 
-        return START_STICKY
+        // A restarted process cannot restore the in-memory timer session.
+        return START_NOT_STICKY
     }
 
     override fun onBind(intent: Intent?): IBinder = binder
@@ -106,8 +116,7 @@ class TimerService : Service() {
         acquireWakeLock()
         logPowerState("start")
 
-        // Register as an Ongoing Activity so Wear OS keeps the app alive
-        // and shows it on the watch face as an active timer
+        // Show a return-to-timer affordance on the watch face.
         val openIntent = PendingIntent.getActivity(
             this,
             0,
@@ -135,12 +144,18 @@ class TimerService : Service() {
     }
 
     fun pauseTimer() {
+        if (!timerEngine.state.value.isRunning) return
         timerEngine.pause()
+        releaseWakeLock()
+        logPowerState("paused")
         updateNotification("Paused")
     }
 
     fun resumeTimer() {
+        if (!timerEngine.state.value.isPaused) return
+        acquireWakeLock()
         timerEngine.resume()
+        logPowerState("resumed")
         val name = timerEngine.state.value.patternName
         updateNotification("Running: $name")
     }
@@ -157,19 +172,30 @@ class TimerService : Service() {
     // -- Wake lock management --
 
     private fun acquireWakeLock() {
+        wakeLockRenewal?.cancel()
         if (wakeLock == null) {
             val powerManager = getSystemService(Context.POWER_SERVICE) as PowerManager
             wakeLock = powerManager.newWakeLock(
                 PowerManager.PARTIAL_WAKE_LOCK,
                 WAKE_LOCK_TAG
             ).apply {
-                // Max 4 hours to prevent runaway wake locks
-                acquire(4 * 60 * 60 * 1000L)
+                setReferenceCounted(false)
+            }
+        }
+        // A renewable, bounded lease supports open-ended patterns without the
+        // old silent four-hour cutoff. Stop/pause/completion cancel renewal.
+        wakeLock?.acquire(120_000L)
+        wakeLockRenewal = serviceScope.launch {
+            while (isActive) {
+                delay(60_000L)
+                wakeLock?.acquire(120_000L)
             }
         }
     }
 
     private fun releaseWakeLock() {
+        wakeLockRenewal?.cancel()
+        wakeLockRenewal = null
         wakeLock?.let {
             if (it.isHeld) it.release()
         }

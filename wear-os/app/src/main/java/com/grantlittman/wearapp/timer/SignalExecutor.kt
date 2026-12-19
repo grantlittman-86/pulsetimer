@@ -21,7 +21,7 @@ import kotlinx.coroutines.delay
  * Maps each HapticType to a specific vibration pattern and each AudioType
  * to a ToneGenerator tone.
  */
-class SignalExecutor(context: Context) {
+class SignalExecutor(context: Context) : TimerSignals {
 
     private val audioManager = context.getSystemService(AudioManager::class.java)
     private val alarmAudioAttributes = AudioAttributes.Builder()
@@ -56,7 +56,7 @@ class SignalExecutor(context: Context) {
      * @param audioEnabled Whether audio should play (controlled at the pattern level).
      * @param repeatCount How many times to fire this signal (for milestones like "3 pulses").
      */
-    suspend fun execute(signal: Signal, audioEnabled: Boolean = false, repeatCount: Int = 1) {
+    override suspend fun execute(signal: Signal, audioEnabled: Boolean, repeatCount: Int) {
         repeat(repeatCount) { i ->
             // Cancel any in-progress vibration so this one is clean
             vibrator.cancel()
@@ -70,6 +70,10 @@ class SignalExecutor(context: Context) {
             // Pause between repeats (but not after the last one)
             if (i < repeatCount - 1) {
                 delay(getRepeatGapMillis(signal.hapticType))
+            } else {
+                // Let the last vibration and tone finish before the service releases
+                // its CPU wake lock at completion.
+                delay(500L)
             }
         }
     }
@@ -145,7 +149,7 @@ class SignalExecutor(context: Context) {
         }
     }
 
-    fun cancel() {
+    override fun cancel() {
         vibrator.cancel()
     }
 }

@@ -23,6 +23,7 @@ import com.grantlittman.wearapp.presentation.navigation.Routes
 import com.grantlittman.wearapp.presentation.screens.PatternEditorScreen
 import com.grantlittman.wearapp.presentation.screens.PatternListScreen
 import com.grantlittman.wearapp.presentation.screens.TimerScreen
+import com.grantlittman.wearapp.presentation.screens.ScreenOffCuesScreen
 import com.grantlittman.wearapp.timer.TimerService
 import kotlinx.coroutines.launch
 import java.util.UUID
@@ -36,6 +37,9 @@ fun WearApp(
     timerBinder: TimerService.TimerBinder?,
     isAmbient: Boolean = false,
     foregroundVisit: Int = 0,
+    batteryExempt: Boolean,
+    powerSettingsUnavailable: Boolean,
+    onOpenPowerSettings: () -> Unit,
     onStartTimer: (Pattern) -> Unit,
     onPauseTimer: () -> Unit,
     onResumeTimer: () -> Unit,
@@ -57,7 +61,8 @@ fun WearApp(
 
     LaunchedEffect(timerBinder, foregroundVisit) {
         if (timerBinder.service.hasSession &&
-            navController.currentDestination?.route != Routes.TIMER
+            navController.currentDestination?.route != Routes.TIMER &&
+            navController.currentDestination?.route != Routes.SCREEN_OFF_CUES
         ) {
             navController.navigate(Routes.TIMER) {
                 popUpTo(Routes.PATTERN_LIST) { inclusive = false }
@@ -105,15 +110,32 @@ fun WearApp(
                     navController.navigate(Routes.EDITOR_NEW) {
                         launchSingleTop = true
                     }
+                },
+                onScreenOffCues = {
+                    navController.navigate(Routes.SCREEN_OFF_CUES) { launchSingleTop = true }
                 }
             )
         }
 
         // -- Timer --
+        composable(Routes.SCREEN_OFF_CUES) {
+            ScreenOffCuesScreen(
+                batteryExempt = batteryExempt,
+                settingsUnavailable = powerSettingsUnavailable,
+                onOpenSettings = onOpenPowerSettings,
+                onContinue = { navController.popBackStack() }
+            )
+        }
+
         composable(Routes.TIMER) {
             TimerScreen(
                 stateFlow = timerBinder.state,
                 isAmbient = isAmbient,
+                onDismissTimingWarning = { timerBinder.engine.dismissTimingWarning() },
+                onTroubleshoot = {
+                    timerBinder.engine.dismissTimingWarning()
+                    navController.navigate(Routes.SCREEN_OFF_CUES) { launchSingleTop = true }
+                },
                 onPause = onPauseTimer,
                 onResume = onResumeTimer,
                 onStop = {

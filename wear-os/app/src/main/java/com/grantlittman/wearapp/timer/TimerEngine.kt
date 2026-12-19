@@ -1,7 +1,6 @@
 package com.grantlittman.wearapp.timer
 
 import android.os.SystemClock
-import android.util.Log
 import com.grantlittman.wearapp.data.model.HapticType
 import com.grantlittman.wearapp.data.model.Milestone
 import com.grantlittman.wearapp.data.model.Pattern
@@ -13,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
+import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 
 /**
@@ -23,9 +23,11 @@ import kotlinx.coroutines.launch
  * provided by the foreground service.
  */
 class TimerEngine(
-    private val signalExecutor: SignalExecutor,
+    private val signalExecutor: TimerSignals,
     private val scope: CoroutineScope,
-    private val onExecutionGap: (Long) -> Unit = {}
+    private val onExecutionGap: (Long) -> Unit = {},
+    private val onCompleted: () -> Unit = {},
+    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime
 ) {
 
     companion object {
@@ -42,6 +44,8 @@ class TimerEngine(
     val state: StateFlow<TimerState> = _state.asStateFlow()
 
     private var tickJob: Job? = null
+    private val signalJobs = mutableSetOf<Job>()
+    private var timingWarningDismissed = false
     private var pattern: Pattern? = null
 
     // Tracking what has already fired to avoid duplicates
@@ -53,6 +57,8 @@ class TimerEngine(
      * Start the timer with a given pattern.
      */
     fun start(pattern: Pattern) {
+        cancelSignals()
+        timingWarningDismissed = false
         this.pattern = pattern
         lastIntervalFiredAt = 0L
         firedMilestoneIds.clear()
@@ -75,8 +81,10 @@ class TimerEngine(
      * Pause the timer — signals stop, elapsed time freezes.
      */
     fun pause() {
+        if (!_state.value.isRunning) return
         tickJob?.cancel()
         tickJob = null
+        cancelSignals()
         _state.value = _state.value.copy(isRunning = false, isPaused = true)
     }
 
@@ -84,6 +92,7 @@ class TimerEngine(
      * Resume from a paused state.
      */
     fun resume() {
+        if (!_state.value.isPaused) return
         _state.value = _state.value.copy(isRunning = true, isPaused = false)
         startTicking()
     }
@@ -96,26 +105,36 @@ class TimerEngine(
     fun stop() {
         tickJob?.cancel()
         tickJob = null
-        signalExecutor.cancel()
+        cancelSignals()
         pattern = null
-        _state.value = _state.value.copy(isRunning = false, isPaused = false, patternId = null)
+        _state.value = _state.value.copy(isRunning = false, isPaused = false, patternId = null,
+            showTimingWarning = false)
+    }
+
+    fun dismissTimingWarning() {
+        timingWarningDismissed = true
+        _state.value = _state.value.copy(showTimingWarning = false)
     }
 
     private fun startTicking() {
         tickJob?.cancel()
         tickJob = scope.launch {
-            var lastTickTime = SystemClock.elapsedRealtime()
+            var lastTickTime = elapsedRealtime()
 
             while (isActive) {
                 delay(if (isAmbient) TICK_SLOW_MS else TICK_FAST_MS)
 
-                val now = SystemClock.elapsedRealtime()
+                val now = elapsedRealtime()
                 val delta = now - lastTickTime
                 lastTickTime = now
                 if (delta > 2_000L) {
                     // Local diagnostic: distinguishes delayed execution from suppressed output.
-                    Log.w("PulseTimerEngine", "Timer tick delayed by ${delta}ms; ambient=$isAmbient")
                     onExecutionGap(delta)
+                }
+                // A substantial gap is evidence of interrupted execution, not proof
+                // of a particular battery cause. Never nag again in this session.
+                if (delta >= 10_000L && !timingWarningDismissed) {
+                    _state.value = _state.value.copy(showTimingWarning = true)
                 }
 
                 val currentState = _state.value
@@ -126,6 +145,7 @@ class TimerEngine(
                 if (p.totalDurationMillis != null && newElapsed >= p.totalDurationMillis) {
                     // Fire any final milestones before stopping
                     checkMilestones(newElapsed, p)
+                    signalJobs.toList().joinAll()
 
                     // Fire a strong completion signal so the user knows time is up
                     _state.value = currentState.copy(
@@ -135,16 +155,17 @@ class TimerEngine(
                         lastSignalFiredAt = System.currentTimeMillis(),
                         lastSignalWasMilestone = true
                     )
-                    scope.launch {
-                        signalExecutor.execute(
-                            signal = Signal(
-                                hapticType = HapticType.PULSE,
-                                intensity = 1.0f
-                            ),
-                            audioEnabled = p.audioEnabled,
-                            repeatCount = 3
-                        )
-                    }
+                    // Keep the service's wake lock through the completion sequence.
+                    // Stop cancels this job, so no remaining repeats play afterwards.
+                    signalExecutor.execute(
+                        signal = Signal(
+                            hapticType = HapticType.PULSE,
+                            intensity = 1.0f
+                        ),
+                        audioEnabled = p.audioEnabled,
+                        repeatCount = 3
+                    )
+                    onCompleted()
                     return@launch
                 }
 
@@ -182,7 +203,7 @@ class TimerEngine(
                 lastSignalFiredAt = System.currentTimeMillis(),
                 lastSignalWasMilestone = false
             )
-            scope.launch {
+            launchSignal {
                 signalExecutor.execute(
                     signal = pattern.repeatingInterval.signal,
                     audioEnabled = pattern.audioEnabled
@@ -207,7 +228,7 @@ class TimerEngine(
                     lastSignalFiredAt = System.currentTimeMillis(),
                     lastSignalWasMilestone = true
                 )
-                scope.launch {
+                launchSignal {
                     signalExecutor.execute(
                         signal = milestone.signal,
                         audioEnabled = pattern.audioEnabled,
@@ -243,7 +264,7 @@ class TimerEngine(
                 lastSignalFiredAt = System.currentTimeMillis(),
                 lastSignalWasMilestone = false
             )
-            scope.launch {
+            launchSignal {
                 signalExecutor.execute(
                     signal = warning.signal,
                     audioEnabled = pattern.audioEnabled
@@ -256,6 +277,17 @@ class TimerEngine(
         val warning = pattern.countdownWarning ?: return false
         val totalDuration = pattern.totalDurationMillis ?: return false
         return elapsed >= (totalDuration - warning.activateAtMillis)
+    }
+
+    private fun launchSignal(block: suspend () -> Unit) {
+        signalJobs.removeAll { it.isCompleted }
+        signalJobs.add(scope.launch { block() })
+    }
+
+    private fun cancelSignals() {
+        signalJobs.forEach { it.cancel() }
+        signalJobs.clear()
+        signalExecutor.cancel()
     }
 
     private fun findNextMilestone(elapsed: Long, milestones: List<Milestone>): Milestone? {

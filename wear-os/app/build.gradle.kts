@@ -20,8 +20,8 @@ android {
         applicationId = "com.grantlittman.pulsetimer"
         minSdk = 30
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.0.6"
+        versionCode = 10
+        versionName = "1.0.8"
     }
 
     signingConfigs {
@@ -58,6 +58,8 @@ android {
 }
 
 dependencies {
+    testImplementation("junit:junit:4.13.2")
+    testImplementation("org.jetbrains.kotlinx:kotlinx-coroutines-test:1.10.2")
     // Compose BOM — single version source for all Compose libraries
     val composeBom = platform("androidx.compose:compose-bom:2025.06.00")
     implementation(composeBom)

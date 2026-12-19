@@ -35,6 +35,7 @@ import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
+import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import com.grantlittman.wearapp.timer.TimerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -55,6 +56,8 @@ private val NoFlash = Color.Transparent
 fun TimerScreen(
     stateFlow: StateFlow<TimerState>,
     isAmbient: Boolean = false,
+    onDismissTimingWarning: () -> Unit,
+    onTroubleshoot: () -> Unit,
     onPause: () -> Unit,
     onResume: () -> Unit,
     onStop: () -> Unit
@@ -63,6 +66,22 @@ fun TimerScreen(
 
     if (isAmbient) {
         AmbientTimerLayout(state)
+    } else if (state.showTimingWarning) {
+        ScalingLazyColumn(
+            modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            item { Text("Timing interrupted", style = MaterialTheme.typography.titleMedium,
+                textAlign = TextAlign.Center, modifier = Modifier.padding(top = 24.dp)) }
+            item { Text("Some timer cues may have been delayed while your watch was asleep or the app was interrupted.",
+                textAlign = TextAlign.Center) }
+            item { Text(if (state.isRunning) "The timer is still running." else if (state.isPaused) "The timer is paused." else "The timer has finished.",
+                style = MaterialTheme.typography.bodySmall, textAlign = TextAlign.Center) }
+            item { Button(onClick = onDismissTimingWarning, label = { Text("View timer") },
+                modifier = Modifier.fillMaxWidth()) }
+            item { Button(onClick = onTroubleshoot, label = { Text("Troubleshoot") },
+                modifier = Modifier.fillMaxWidth().padding(bottom = 24.dp)) }
+        }
     } else {
         InteractiveTimerLayout(state, onPause, onResume, onStop)
     }
