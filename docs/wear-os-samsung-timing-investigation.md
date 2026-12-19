@@ -150,3 +150,48 @@ Debug assembly and Android lint passed on November 20. Signed release assembly a
 Grant confirmed the new-pattern checks on November 20: immediate visibility, only one copy after repeated Save taps, and persistence after reopening. On November 22, Grant confirmed editing Practice into Workshop with a four-minute duration and copying Talk into a two-minute Talk (Custom) both passed. Saved rows automatically came into view, edits persisted, no duplicate was created, and the original preset remained unchanged.
 
 Storage-failure handling has not been fault-injected. Samsung diagnosis and Bugfed tester retest remain outstanding. These checks validate the saved-pattern changes on Pixel Watch 4, not a fix for the Galaxy Ultra 2 timing issue.
+
+## December 3: Ultra2 lab diagnostics and controlled comparison preparation
+
+The first RTL session (SM-L715F_KR3, Android 17 / One UI 9) confirmed OS
+vibration requests at approximately 60 and 120 seconds. After display dozing,
+a 16,090 ms execution gap appeared and the foreground service's partial wake
+lock was DISABLED. At the captured state, standard device idle, low-power
+standby, and global force-disable were false; the UID was active/state 4.
+Elapsed and uptime were equal at that gap: it does not establish CPU sleep,
+unlike Manuel's earlier logs. The completion request was absent in the capture.
+The lab watch was off-body and charging, with a temporary forced-idle/unplug
+experiment followed by restoration. This is not an isolated reproduction of
+normal on-wrist use and does not establish the specific Samsung disabling rule.
+
+Added local-only diagnostic logging (no scheduling behavior changes):
+- API 33+ WakeLockStateListener reports actual enabled/disabled callbacks.
+  Callback delivery can itself be delayed; its timestamp is receipt time.
+- Engine reports interval/milestone/countdown/completion scheduled and actual
+  dispatch times, relative to active session time (deliberate pauses excluded).
+- SignalExecutor reports each vibration request after issuing the API call.
+  Neither request logging nor callback receipt proves physical output.
+- Logs include no saved pattern names or IDs.
+
+Validation: all eight JVM tests passed, including delayed cue dispatch across
+pause/resume and completion waiting for a previous cue. Signed release APK and
+release vital lint passed. This diagnostic APK retains 1.0.8 (10) for lab-only
+installation; it has not been uploaded to Play.
+
+Next controlled matrix on one Ultra2/firmware/build:
+1. Simulate worn using Samsung's OFFBODY_DETECTOR force_set=1. Simulate battery
+   unplug. Confirm reported sensor/system states; do not assume broadcast
+   success alone proves the override. Run three-minute/one-minute cues with
+   normal screen-off and no forced idle or battery allowlist change.
+2. Same conditions with force_set=2 (not worn); repeat and compare dispatch,
+   vibration history, disabled-lock events, and elapsed-vs-uptime gaps.
+3. If time permits, repeat worn run to check reproducibility. Test forced Doze
+   separately only after the normal comparison, with state/timestamps recorded.
+Restore force_set=0, deviceidle unforce, battery reset, and changed display
+settings. Capture state before/during/after each run. The remote lab cannot
+substitute for tactile/audio validation on a physically worn device.
+
+Samsung override reference:
+https://developer.samsung.com/sdp/blog/en/2023/06/14/detect-when-a-galaxy-watch-is-being-worn
+Wake-lock callback reference:
+https://developer.android.com/reference/android/os/PowerManager.WakeLockStateListener

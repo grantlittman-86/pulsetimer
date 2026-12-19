@@ -15,6 +15,33 @@ import org.junit.Test
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class TimerEngineTest {
+    @Test fun `cue diagnostics measure delayed dispatch and exclude paused time`() = runTest {
+        var sleepOffset = 0L
+        val events = mutableListOf<Triple<String, Long, Long>>()
+        val engine = TimerEngine(RecordingSignals(), backgroundScope,
+            elapsedRealtime = { testScheduler.currentTime + sleepOffset },
+            onCueRequested = { kind, scheduled, actual -> events.add(Triple(kind, scheduled, actual)) })
+        engine.start(pattern())
+        runCurrent()
+        advanceTimeBy(30_000)
+        runCurrent()
+        engine.pause()
+        advanceTimeBy(90_000)
+        engine.resume()
+        runCurrent()
+        sleepOffset = 35_000
+        advanceTimeBy(100)
+        runCurrent()
+        assertEquals(Triple("interval", 60_000L, 65_100L), events.single())
+        sleepOffset += 120_000
+        advanceTimeBy(100)
+        runCurrent()
+        // Completion waits for the preceding signal to finish; include that wait.
+        advanceTimeBy(400)
+        runCurrent()
+        assertEquals(Triple("completion", 180_000L, 185_600L), events.last())
+    }
+
     @Test fun `warning needs substantial gap and stays dismissed until a new session`() = runTest {
         var sleepOffset = 0L
         val engine = TimerEngine(RecordingSignals(), backgroundScope,

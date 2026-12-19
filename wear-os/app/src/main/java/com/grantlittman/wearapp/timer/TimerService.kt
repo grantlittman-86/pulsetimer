@@ -7,6 +7,7 @@ import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import android.os.Binder
 import android.os.IBinder
 import android.os.PowerManager
@@ -58,6 +59,7 @@ class TimerService : Service() {
     private lateinit var timerEngine: TimerEngine
     private var wakeLock: PowerManager.WakeLock? = null
     private var wakeLockRenewal: Job? = null
+    private var wakeLockEnabled: Boolean? = null
 
     /** Binder for the UI to access the service and timer state. */
     inner class TimerBinder : Binder() {
@@ -77,6 +79,10 @@ class TimerService : Service() {
         signalExecutor = SignalExecutor(this)
         timerEngine = TimerEngine(signalExecutor, serviceScope,
             onExecutionGap = { gap -> logPowerState("executionGapMs=$gap") },
+            onCueRequested = { kind, scheduled, actual ->
+                logPowerState("cueRequested kind=$kind scheduledElapsedMs=$scheduled " +
+                    "actualElapsedMs=$actual latenessMs=${actual - scheduled}")
+            },
             onCompleted = {
                 releaseWakeLock()
                 updateNotification("Completed")
@@ -180,6 +186,16 @@ class TimerService : Service() {
                 WAKE_LOCK_TAG
             ).apply {
                 setReferenceCounted(false)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    val observedLock = this
+                    setStateListener(mainExecutor) { enabled ->
+                        // Ignore callbacks queued by a released or replaced lease.
+                        if (wakeLock === observedLock) {
+                            wakeLockEnabled = enabled
+                            logPowerState("wakeLockStateChanged enabled=$enabled")
+                        }
+                    }
+                }
             }
         }
         // A renewable, bounded lease supports open-ended patterns without the
@@ -200,6 +216,7 @@ class TimerService : Service() {
             if (it.isHeld) it.release()
         }
         wakeLock = null
+        wakeLockEnabled = null
     }
 
     // Local logcat only. No pattern names, identifiers, or network transmission.
@@ -207,6 +224,7 @@ class TimerService : Service() {
         val power = getSystemService(Context.POWER_SERVICE) as PowerManager
         Log.i("PulseTimerPower", "$event elapsedRealtimeMs=${SystemClock.elapsedRealtime()} " +
             "uptimeMs=${SystemClock.uptimeMillis()} wakeLockHeld=${wakeLock?.isHeld == true} " +
+            "wakeLockEnabled=${wakeLockEnabled ?: "unknown"} " +
             "interactive=${power.isInteractive} idle=${power.isDeviceIdleMode} " +
             "powerSave=${power.isPowerSaveMode} " +
             "batteryExempt=${power.isIgnoringBatteryOptimizations(packageName)}")

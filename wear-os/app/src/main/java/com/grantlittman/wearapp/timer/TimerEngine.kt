@@ -27,7 +27,8 @@ class TimerEngine(
     private val scope: CoroutineScope,
     private val onExecutionGap: (Long) -> Unit = {},
     private val onCompleted: () -> Unit = {},
-    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime
+    private val elapsedRealtime: () -> Long = SystemClock::elapsedRealtime,
+    private val onCueRequested: (String, Long, Long) -> Unit = { _, _, _ -> }
 ) {
 
     companion object {
@@ -44,6 +45,8 @@ class TimerEngine(
     val state: StateFlow<TimerState> = _state.asStateFlow()
 
     private var tickJob: Job? = null
+    private var segmentStartRealtime = 0L
+    private var segmentStartElapsed = 0L
     private val signalJobs = mutableSetOf<Job>()
     private var timingWarningDismissed = false
     private var pattern: Pattern? = null
@@ -118,6 +121,8 @@ class TimerEngine(
 
     private fun startTicking() {
         tickJob?.cancel()
+        segmentStartRealtime = elapsedRealtime()
+        segmentStartElapsed = _state.value.elapsedMillis
         tickJob = scope.launch {
             var lastTickTime = elapsedRealtime()
 
@@ -157,7 +162,8 @@ class TimerEngine(
                     )
                     // Keep the service's wake lock through the completion sequence.
                     // Stop cancels this job, so no remaining repeats play afterwards.
-                    signalExecutor.execute(
+                    executeCue(
+                        kind = "completion", scheduledElapsed = p.totalDurationMillis,
                         signal = Signal(
                             hapticType = HapticType.PULSE,
                             intensity = 1.0f
@@ -204,7 +210,8 @@ class TimerEngine(
                 lastSignalWasMilestone = false
             )
             launchSignal {
-                signalExecutor.execute(
+                executeCue(
+                    kind = "interval", scheduledElapsed = expectedCount * interval,
                     signal = pattern.repeatingInterval.signal,
                     audioEnabled = pattern.audioEnabled
                 )
@@ -229,7 +236,8 @@ class TimerEngine(
                     lastSignalWasMilestone = true
                 )
                 launchSignal {
-                    signalExecutor.execute(
+                    executeCue(
+                        kind = "milestone", scheduledElapsed = milestone.triggerAtMillis,
                         signal = milestone.signal,
                         audioEnabled = pattern.audioEnabled,
                         repeatCount = milestone.repeatCount
@@ -265,7 +273,8 @@ class TimerEngine(
                 lastSignalWasMilestone = false
             )
             launchSignal {
-                signalExecutor.execute(
+                executeCue(
+                    kind = "countdown", scheduledElapsed = countdownStart + expectedCount * interval,
                     signal = warning.signal,
                     audioEnabled = pattern.audioEnabled
                 )
@@ -277,6 +286,17 @@ class TimerEngine(
         val warning = pattern.countdownWarning ?: return false
         val totalDuration = pattern.totalDurationMillis ?: return false
         return elapsed >= (totalDuration - warning.activateAtMillis)
+    }
+
+    // Request timestamps describe dispatch, not proof that hardware produced output.
+    // Session-relative times exclude deliberate pauses, including after resume.
+    private suspend fun executeCue(
+        kind: String, scheduledElapsed: Long, signal: Signal,
+        audioEnabled: Boolean, repeatCount: Int = 1
+    ) {
+        val actualElapsed = segmentStartElapsed + elapsedRealtime() - segmentStartRealtime
+        onCueRequested(kind, scheduledElapsed, actualElapsed)
+        signalExecutor.execute(signal, audioEnabled, repeatCount)
     }
 
     private fun launchSignal(block: suspend () -> Unit) {

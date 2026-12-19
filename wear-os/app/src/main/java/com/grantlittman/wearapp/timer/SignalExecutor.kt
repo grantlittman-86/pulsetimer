@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.ToneGenerator
+import android.os.SystemClock
 import android.os.Build
 import android.os.VibrationAttributes
 import android.os.VibrationEffect
@@ -62,6 +63,9 @@ class SignalExecutor(context: Context) : TimerSignals {
             vibrator.cancel()
             delay(30L) // brief settle time for the vibrator hardware
             vibrate(signal.hapticType, signal.intensity)
+            Log.i("PulseTimerSignal", "vibrationRequested repeat=${i + 1}/$repeatCount " +
+                "haptic=${signal.hapticType} audioEnabled=$audioEnabled " +
+                "elapsedRealtimeMs=${SystemClock.elapsedRealtime()} uptimeMs=${SystemClock.uptimeMillis()}")
             if (audioEnabled) {
                 // Use signal's specific audioType, or default to BEEP
                 val tone = signal.audioType ?: AudioType.BEEP
