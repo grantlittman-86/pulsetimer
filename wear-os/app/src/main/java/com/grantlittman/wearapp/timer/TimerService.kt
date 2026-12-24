@@ -85,7 +85,8 @@ class TimerService : Service() {
             },
             onCompleted = {
                 releaseWakeLock()
-                updateNotification("Completed")
+                // Keep the completed session available when the user returns.
+                stopForeground(STOP_FOREGROUND_REMOVE)
                 logPowerState("completed")
             })
         createNotificationChannel()
@@ -99,7 +100,10 @@ class TimerService : Service() {
 
         // Go foreground immediately but don't acquire wake lock yet —
         // that happens in startTimer() when actually needed.
-        startForeground(NOTIFICATION_ID, buildNotificationBuilder("PulseTimer ready").build())
+        // A bound UI can start the timer before this command arrives.
+        if (!hasSession) {
+            startForeground(NOTIFICATION_ID, buildNotification("PulseTimer ready", active = false))
+        }
 
         // A restarted process cannot restore the in-memory timer session.
         return START_NOT_STICKY
@@ -117,35 +121,9 @@ class TimerService : Service() {
 
     fun startTimer(pattern: Pattern) {
         hasSession = true
-        val notificationBuilder = buildNotificationBuilder("Running: ${pattern.name}")
-        startForeground(NOTIFICATION_ID, notificationBuilder.build())
+        startForeground(NOTIFICATION_ID, buildNotification("Running: ${pattern.name}"))
         acquireWakeLock()
         logPowerState("start")
-
-        // Show a return-to-timer affordance on the watch face.
-        val openIntent = PendingIntent.getActivity(
-            this,
-            0,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-        )
-
-        val ongoingActivity = OngoingActivity.Builder(this, NOTIFICATION_ID, notificationBuilder)
-            .setStaticIcon(R.mipmap.ic_launcher)
-            .setTouchIntent(openIntent)
-            .setStatus(
-                Status.Builder()
-                    .addTemplate("Running: #name#")
-                    .addPart("name", Status.TextPart(pattern.name))
-                    .build()
-            )
-            .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
-            .build()
-
-        ongoingActivity.apply(this)
-
         timerEngine.start(pattern)
     }
 
@@ -245,12 +223,12 @@ class TimerService : Service() {
         manager.createNotificationChannel(channel)
     }
 
-    private fun buildNotificationBuilder(text: String): NotificationCompat.Builder {
+    private fun buildNotification(text: String, active: Boolean = true): Notification {
         val openIntent = PendingIntent.getActivity(
             this,
             0,
             Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -262,8 +240,8 @@ class TimerService : Service() {
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_media_play)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_ongoing_timer)
             .setContentTitle("PulseTimer")
             .setContentText(text)
             .setContentIntent(openIntent)
@@ -271,10 +249,23 @@ class TimerService : Service() {
             .setOngoing(true)
             .setSilent(true)
             .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+
+        // apply() modifies the builder. Every replacement must carry this metadata.
+        if (active) {
+            OngoingActivity.Builder(this, NOTIFICATION_ID, builder)
+                .setStaticIcon(R.drawable.ic_ongoing_timer)
+                .setTouchIntent(openIntent)
+                .setStatus(Status.Builder().addTemplate("#state#")
+                    .addPart("state", Status.TextPart(text)).build())
+                .setCategory(NotificationCompat.CATEGORY_STOPWATCH)
+                .build()
+                .apply(this)
+        }
+        return builder.build()
     }
 
     private fun updateNotification(text: String) {
         val manager = getSystemService(NotificationManager::class.java)
-        manager.notify(NOTIFICATION_ID, buildNotificationBuilder(text).build())
+        manager.notify(NOTIFICATION_ID, buildNotification(text))
     }
 }

@@ -1,10 +1,13 @@
 package com.grantlittman.wearapp.presentation
 
+import android.Manifest
 import android.content.ComponentName
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
+import android.content.pm.PackageManager
+import android.os.Build
 import android.os.Bundle
 import android.os.IBinder
 import android.os.PowerManager
@@ -16,6 +19,7 @@ import androidx.activity.compose.setContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import androidx.core.content.edit
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.lifecycleScope
 import androidx.wear.ambient.AmbientLifecycleObserver
@@ -88,6 +92,18 @@ class MainActivity : ComponentActivity() {
 
         repository = PatternRepository(applicationContext)
         signalExecutor = SignalExecutor(applicationContext)
+
+        // Ask once before the first session so the prompt doesn't interrupt a timer.
+        if (Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            val prefs = getPreferences(MODE_PRIVATE)
+            if (!prefs.getBoolean("askedForNotifications", false)) {
+                prefs.edit { putBoolean("askedForNotifications", true) }
+                // No result handling needed. Denial must never block timing.
+                requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+            }
+        }
 
         // Set up ambient mode observer
         ambientObserver = AmbientLifecycleObserver(this, ambientCallback)

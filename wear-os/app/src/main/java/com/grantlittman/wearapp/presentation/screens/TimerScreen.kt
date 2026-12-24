@@ -30,12 +30,12 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.unit.sp
 import androidx.wear.compose.material3.Button
 import androidx.wear.compose.material3.ButtonDefaults
 import androidx.wear.compose.material3.MaterialTheme
 import androidx.wear.compose.material3.Text
-import androidx.wear.compose.foundation.lazy.ScalingLazyColumn
 import com.grantlittman.wearapp.timer.TimerState
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.StateFlow
@@ -67,7 +67,7 @@ fun TimerScreen(
     if (isAmbient) {
         AmbientTimerLayout(state)
     } else if (state.showTimingWarning) {
-        ScalingLazyColumn(
+        IndicatedList(
             modifier = Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
@@ -205,6 +205,8 @@ private fun InteractiveTimerLayout(
     onResume: () -> Unit,
     onStop: () -> Unit
 ) {
+    val compact = LocalConfiguration.current.screenWidthDp < 200
+    val buttonSize = if (compact) 11.sp else androidx.compose.ui.unit.TextUnit.Unspecified
     // Signal flash: when lastSignalFiredAt changes, briefly flash the background
     var flashActive by remember { mutableStateOf(false) }
     val lastFired = state.lastSignalFiredAt
@@ -270,7 +272,7 @@ private fun InteractiveTimerLayout(
                 // Timer completed — show total duration that was run
                 Text(
                     text = formatTime(state.totalDurationMillis),
-                    fontSize = 38.sp,
+                    fontSize = if (compact) 30.sp else 38.sp,
                     fontWeight = FontWeight.Bold,
                     color = timeColor,
                     textAlign = TextAlign.Center
@@ -283,20 +285,22 @@ private fun InteractiveTimerLayout(
             } else if (state.totalDurationMillis != null) {
                 Text(
                     text = formatTime(state.remainingMillis ?: 0L),
-                    fontSize = 38.sp,
+                    fontSize = if (compact) 30.sp else 38.sp,
                     fontWeight = FontWeight.Bold,
                     color = timeColor,
                     textAlign = TextAlign.Center
                 )
                 Text(
-                    text = "remaining",
+                    text = if (compact && state.totalDurationMillis > 0L) {
+                        "remaining · ${(state.elapsedMillis * 100 / state.totalDurationMillis).coerceIn(0, 100)}%"
+                    } else "remaining",
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             } else {
                 Text(
                     text = formatTime(state.elapsedMillis),
-                    fontSize = 38.sp,
+                    fontSize = if (compact) 30.sp else 38.sp,
                     fontWeight = FontWeight.Bold,
                     color = timeColor,
                     textAlign = TextAlign.Center
@@ -310,7 +314,7 @@ private fun InteractiveTimerLayout(
 
             // Progress indicator for timed patterns
             state.totalDurationMillis?.let { total ->
-                if (total > 0 && !state.isFinished) {
+                if (!compact && total > 0 && !state.isFinished) {
                     Spacer(modifier = Modifier.height(4.dp))
                     val progress = (state.elapsedMillis.toFloat() / total).coerceIn(0f, 1f)
                     val pct = (progress * 100).toInt()
@@ -372,6 +376,7 @@ private fun InteractiveTimerLayout(
                         label = {
                             Text(
                                 if (state.isPaused) "Resume" else "Pause",
+                                fontSize = buttonSize,
                                 modifier = Modifier.fillMaxWidth(),
                                 textAlign = TextAlign.Center,
                                 maxLines = 1,
@@ -386,7 +391,7 @@ private fun InteractiveTimerLayout(
                         colors = ButtonDefaults.buttonColors(
                             containerColor = MaterialTheme.colorScheme.error
                         ),
-                        label = { Text("Stop", modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                        label = { Text("Stop", fontSize = buttonSize, modifier = Modifier.fillMaxWidth(), textAlign = TextAlign.Center, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                     )
                 }
             }
